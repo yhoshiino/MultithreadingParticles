@@ -64,7 +64,7 @@ void ParticleSimulation::Step(const float _deltaTime, const MouseInput& _mouse, 
 	* TODO : quand multithreaded est vrai, répartir le travail sur threadCount threads.
 	* Le mode mono doit rester disponible : le test compare les deux.
 	*/
-
+	// a faire ici
 	std::thread T1();
 
 	const float _subDeltaTime = _deltaTime / settings.substeps;
