@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SFML 3.1.0 (build officiel vc17, 64 bits, en DLL) : modules System, Window, Graphics.
+  Un projet l'utilise avec une seule ligne, dans son .vcxproj, après Microsoft.Cpp.props :
+    <Import Project="..\ThirdParty\SFML\SFML.props" />
+  Après chaque build, les DLL nécessaires sont copiées à côté de l'exécutable.
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <SfmlDir>$(MSBuildThisFileDirectory)</SfmlDir>
+    <SfmlSuffix Condition="'$(Configuration)'=='Debug'">-d</SfmlSuffix>
+    <SfmlSuffix Condition="'$(Configuration)'!='Debug'"></SfmlSuffix>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(SfmlDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalLibraryDirectories>$(SfmlDir)lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>sfml-graphics$(SfmlSuffix).lib;sfml-window$(SfmlSuffix).lib;sfml-system$(SfmlSuffix).lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <Target Name="SfmlCheckPlatform" BeforeTargets="PrepareForBuild" Condition="'$(Platform)'!='x64'">
+    <Error Text="SFML est fourni en 64 bits uniquement : choisir la plateforme x64." />
+  </Target>
+  <Target Name="SfmlCopyDlls" AfterTargets="Build">
+    <ItemGroup>
+      <SfmlDll Include="$(SfmlDir)bin\sfml-graphics$(SfmlSuffix)-3.dll;$(SfmlDir)bin\sfml-window$(SfmlSuffix)-3.dll;$(SfmlDir)bin\sfml-system$(SfmlSuffix)-3.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(SfmlDll)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

@@ -1,0 +1,90 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Application">
+      <UniqueIdentifier>{5FC7D488-3014-4927-9A8D-6ED9A3967267}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Simulation">
+      <UniqueIdentifier>{1974721E-4D3E-4CE4-8957-A13C5A0B785D}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Rendu">
+      <UniqueIdentifier>{B373FADB-3C14-47F9-A688-DAAF49D621D2}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Common">
+      <UniqueIdentifier>{E4305072-4641-4B83-8BBB-6403C7054558}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="ContactStats.cpp">
+      <Filter>Simulation</Filter>
+    </ClCompile>
+    <ClCompile Include="Main.cpp">
+      <Filter>Application</Filter>
+    </ClCompile>
+    <ClCompile Include="ParticleBench.cpp">
+      <Filter>Application</Filter>
+    </ClCompile>
+    <ClCompile Include="ParticleRenderer.cpp">
+      <Filter>Rendu</Filter>
+    </ClCompile>
+    <ClCompile Include="ParticleSimulation.cpp">
+      <Filter>Simulation</Filter>
+    </ClCompile>
+    <ClCompile Include="ParticleTest.cpp">
+      <Filter>Application</Filter>
+    </ClCompile>
+    <ClCompile Include="ParticleWindow.cpp">
+      <Filter>Application</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="ContactStats.h">
+      <Filter>Simulation</Filter>
+    </ClInclude>
+    <ClInclude Include="ParticleAppSettings.h">
+      <Filter>Application</Filter>
+    </ClInclude>
+    <ClInclude Include="ParticleBench.h">
+      <Filter>Application</Filter>
+    </ClInclude>
+    <ClInclude Include="ParticleRenderer.h">
+      <Filter>Rendu</Filter>
+    </ClInclude>
+    <ClInclude Include="ParticleSimulation.h">
+      <Filter>Simulation</Filter>
+    </ClInclude>
+    <ClInclude Include="ParticleTest.h">
+      <Filter>Application</Filter>
+    </ClInclude>
+    <ClInclude Include="ParticleTypes.h">
+      <Filter>Simulation</Filter>
+    </ClInclude>
+    <ClInclude Include="ParticleWindow.h">
+      <Filter>Application</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Common\BenchReport.h">
+      <Filter>Common</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Common\HardwareInfo.h">
+      <Filter>Common</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Common\LaunchMenu.h">
+      <Filter>Common</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Common\Profiler.h">
+      <Filter>Common</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Common\ScreenCapture.h">
+      <Filter>Common</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Common\SfmlHud.h">
+      <Filter>Common</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Common\TraceRecorder.h">
+      <Filter>Common</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Common\UniformGrid.h">
+      <Filter>Common</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>
