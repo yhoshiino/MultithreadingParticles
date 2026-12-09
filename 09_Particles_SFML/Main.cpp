@@ -33,7 +33,7 @@ int main(int _argc, char* _argv[])
 		_result = ParticleWindow(_settings).Run(0);
 		break;
 	case LaunchMode::Test:
-		_result = ParticleTest(_settings).Run();
+		_result = ParticleTest(_settings).Run(); 
 		break;
 	case LaunchMode::Bench:
 		_result = ParticleBench(_settings).Run();
