@@ -143,10 +143,12 @@
     <ClCompile Include="ContactStats.cpp" />
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="ParticleBench.cpp" />
+    <ClCompile Include="ParticleGrid.h" />
     <ClCompile Include="ParticleRenderer.cpp" />
     <ClCompile Include="ParticleSimulation.cpp" />
     <ClCompile Include="ParticleTest.cpp" />
     <ClCompile Include="ParticleWindow.cpp" />
+    <ClCompile Include="ThreadPool.h" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="ContactStats.h" />

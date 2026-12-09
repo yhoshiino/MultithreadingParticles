@@ -36,6 +36,12 @@
     <ClCompile Include="ParticleWindow.cpp">
       <Filter>Application</Filter>
     </ClCompile>
+    <ClCompile Include="ParticleGrid.h">
+      <Filter>Application</Filter>
+    </ClCompile>
+    <ClCompile Include="ThreadPool.h">
+      <Filter>Common</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="ContactStats.h">

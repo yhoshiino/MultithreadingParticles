@@ -3,16 +3,41 @@
 #include <algorithm>
 #include <cmath>
 
+namespace
+{
+	/* Bruit de turbulence SANS ÉTAT : la valeur ne dépend que de (graine, sous-pas, indice de particule). */
+	uint64_t SplitMix64(uint64_t _x)
+	{
+		_x += 0x9E3779B97F4A7C15ull;
+		_x = (_x ^ (_x >> 30)) * 0xBF58476D1CE4E5B9ull;
+		_x = (_x ^ (_x >> 27)) * 0x94D049BB133111EBull;
+		return _x ^ (_x >> 31);
+	}
+
+	/* Deux valeurs gaussiennes (moyenne 0, écart-type 1) par Box-Muller à partir d'un seul hash */
+	void GaussianPair(const uint64_t _key, float& _first, float& _second)
+	{
+		const uint64_t _hash = SplitMix64(_key);
+		const float _u1 = static_cast<float>((_hash >> 40) + 1) * (1.0f / 16777216.0f); // ]0, 1]
+		const float _u2 = static_cast<float>(_hash & 0xFFFFFF) * (1.0f / 16777216.0f);  // [0, 1[
+		const float _radius = sqrt(-2.0f * log(_u1));
+		const float _angle = 6.2831853f * _u2;
+		_first = _radius * cos(_angle);
+		_second = _radius * sin(_angle);
+	}
+}
+
 ParticleSimulation::ParticleSimulation(const SimulationSettings& _settings, const unsigned int _seed)
 	: settings(_settings), seed(_seed), random(_seed), stats(_settings.radius)
 {
 	grid.Configure(settings.worldWidth, settings.worldHeight, settings.radius * 2.0f);
+	threadStats.assign(1, ContactStats(settings.radius));
 }
 
 void ParticleSimulation::Reset(const int _count)
 {
 	random.seed(seed); // Même graine = même scène : indispensable pour comparer mono et multi
-	turbulenceNoise.reset();
+	stepCounter = 0;
 	particles.clear();
 	AddParticles(_count);
 }
@@ -31,6 +56,7 @@ void ParticleSimulation::AddParticles(const int _count)
 	uniform_real_distribution<float> _jitter(-0.2f, 0.2f);
 	uniform_real_distribution<float> _speed(-0.5f, 0.5f);
 
+	particles.reserve(particles.size() + _count);
 	for (int _index = 0; _index < _count; ++_index)
 	{
 		const int _column = _index % _columns;
@@ -47,6 +73,9 @@ void ParticleSimulation::SetThreading(const bool _multithreaded, const int _thre
 {
 	multithreaded = _multithreaded;
 	threadCount = _threadCount;
+	participantCount = multithreaded ? clamp(threadCount, 1, 256) : 1;
+	pool.SetWorkerCount(participantCount - 1); // Mono : aucun worker, rien ne tourne en arrière-plan
+	threadStats.assign(participantCount, ContactStats(settings.radius));
 }
 
 string ParticleSimulation::GetModeLabel() const
@@ -55,24 +84,18 @@ string ParticleSimulation::GetModeLabel() const
 	{
 		return "Mono";
 	}
-	return "Multi, " + to_string(threadCount) + " threads (a coder : tout tourne encore sur 1 thread)";
+	return "Multi, " + to_string(participantCount) + " threads";
 }
 
 void ParticleSimulation::Step(const float _deltaTime, const MouseInput& _mouse, FrameProfile& _profile)
 {
-	/*
-	* TODO : quand multithreaded est vrai, répartir le travail sur threadCount threads.
-	* Le mode mono doit rester disponible : le test compare les deux.
-	*/
-	// a faire ici
-	std::thread T1();
-
 	const float _subDeltaTime = _deltaTime / settings.substeps;
 	lastSubDeltaTime = _subDeltaTime;
 	stats.Reset();
 
 	for (int _substep = 0; _substep < settings.substeps; ++_substep)
 	{
+		++stepCounter;
 		{
 			StageScope _scope(_profile, "Integration");
 			Integrate(_subDeltaTime, _mouse);
@@ -95,88 +118,109 @@ void ParticleSimulation::Step(const float _deltaTime, const MouseInput& _mouse, 
 void ParticleSimulation::Integrate(const float _subDeltaTime, const MouseInput& _mouse)
 {
 	const float _mouseRadiusSquared = settings.mouseRadius * settings.mouseRadius;
+	const float _radiusSquared = settings.radius * settings.radius;
+	const uint64_t _noiseBase = SplitMix64((static_cast<uint64_t>(seed) << 32) ^ stepCounter);
 
-	for (Particle& _particle : particles)
-	{
-		sf::Vector2f _acceleration(0.0f, settings.gravity);
-
-		/* Turbulence : un petit coup aléatoire, différent pour chaque particule et chaque sous-pas */
-		_acceleration.x += turbulenceNoise(random) * settings.turbulence;
-		_acceleration.y += turbulenceNoise(random) * settings.turbulence;
-
-		if (_mouse.direction != 0)
+	ParallelFor(static_cast<int>(particles.size()), 1024, [&](const int _begin, const int _end, const int)
 		{
-			const sf::Vector2f _toMouse = _mouse.position - _particle.position;
-			const float _distanceSquared = _toMouse.x * _toMouse.x + _toMouse.y * _toMouse.y;
-			if (_distanceSquared < _mouseRadiusSquared && _distanceSquared > 1.0f)
+			for (int _index = _begin; _index < _end; ++_index)
 			{
-				_acceleration += _toMouse / sqrt(_distanceSquared) * settings.mouseForce * static_cast<float>(_mouse.direction);
+				Particle& _particle = particles[_index];
+				sf::Vector2f _acceleration(0.0f, settings.gravity);
+
+				/* Turbulence : un petit coup aléatoire, différent pour chaque particule et chaque sous-pas */
+				float _noiseX, _noiseY;
+				GaussianPair(_noiseBase + static_cast<uint64_t>(_index), _noiseX, _noiseY);
+				_acceleration.x += _noiseX * settings.turbulence;
+				_acceleration.y += _noiseY * settings.turbulence;
+
+				if (_mouse.direction != 0)
+				{
+					const sf::Vector2f _toMouse = _mouse.position - _particle.position;
+					const float _distanceSquared = _toMouse.x * _toMouse.x + _toMouse.y * _toMouse.y;
+					if (_distanceSquared < _mouseRadiusSquared && _distanceSquared > 1.0f)
+					{
+						_acceleration += _toMouse / sqrt(_distanceSquared) * settings.mouseForce * static_cast<float>(_mouse.direction);
+					}
+				}
+
+				/* Verlet : nouvelle position = position + vitesse + accélération * dt² */
+				sf::Vector2f _velocity = (_particle.position - _particle.previousPosition) * settings.damping;
+
+				/* Vitesse plafonnée à un rayon par sous-pas : une particule ne traverse jamais sa voisine */
+				const float _stepSquared = _velocity.x * _velocity.x + _velocity.y * _velocity.y;
+				if (_stepSquared > _radiusSquared)
+				{
+					_velocity *= settings.radius / sqrt(_stepSquared);
+				}
+				_particle.previousPosition = _particle.position;
+				_particle.position += _velocity + _acceleration * (_subDeltaTime * _subDeltaTime);
 			}
-		}
-
-		/* Verlet : nouvelle position = position + vitesse + accélération * dt² */
-		sf::Vector2f _velocity = (_particle.position - _particle.previousPosition) * settings.damping;
-
-		/* Vitesse plafonnée à un rayon par sous-pas : une particule ne traverse jamais sa voisine */
-		const float _stepSquared = _velocity.x * _velocity.x + _velocity.y * _velocity.y;
-		if (_stepSquared > settings.radius * settings.radius)
-		{
-			_velocity *= settings.radius / sqrt(_stepSquared);
-		}
-		_particle.previousPosition = _particle.position;
-		_particle.position += _velocity + _acceleration * (_subDeltaTime * _subDeltaTime);
-	}
+		});
 }
 
 void ParticleSimulation::BuildGrid()
 {
-	grid.Build(static_cast<int>(particles.size()), [this](const int _index) { return particles[_index].position; });
+	grid.Build(particles, pool);
 }
 
 void ParticleSimulation::SolveCollisions()
 {
+	/*
+	* Version "par collecte" : chaque particule additionne les poussées de TOUTES ses voisines (lues dans les positions
+	* de départ, figées) et n'écrit que dans scratch[elle-même]. Plus de double écriture sur la voisine, donc plus de
+	* course de données. La poussée de i sur j est exactement l'opposée de celle de j sur i (mêmes opérations sur des
+	* valeurs opposées) : la physique reste symétrique. Chaque contact n'est compté qu'une fois dans les statistiques.
+	*/
 	const float _minDistance = settings.radius * 2.0f;
 	const float _minDistanceSquared = _minDistance * _minDistance;
+	const int _count = static_cast<int>(particles.size());
+	scratch.resize(_count);
 
-	for (int _index = 0; _index < static_cast<int>(particles.size()); ++_index)
-	{
-		const int _cellX = grid.CellX(grid.CellOf(_index));
-		const int _cellY = grid.CellY(grid.CellOf(_index));
-
-		/* La cellule de la particule et ses 8 voisines */
-		for (int _y = max(_cellY - 1, 0); _y <= min(_cellY + 1, grid.GetRowCount() - 1); ++_y)
+	ParallelFor(_count, 256, [&](const int _begin, const int _end, const int _participant)
 		{
-			for (int _x = max(_cellX - 1, 0); _x <= min(_cellX + 1, grid.GetColumnCount() - 1); ++_x)
+			ContactStats& _local = threadStats[_participant];
+			for (int _index = _begin; _index < _end; ++_index)
 			{
-				const int _cell = grid.CellAt(_x, _y);
-				for (int _slot = grid.CellBegin(_cell); _slot < grid.CellEnd(_cell); ++_slot)
-				{
-					const int _other = grid.ItemAt(_slot);
-					if (_other <= _index)
-					{
-						continue; // Chaque paire une seule fois
-					}
+				const sf::Vector2f _position = particles[_index].position;
+				const int _cell = grid.CellOf(_index);
+				const int _cellX = grid.CellX(_cell);
+				const int _cellY = grid.CellY(_cell);
+				sf::Vector2f _sum(0.0f, 0.0f);
 
-					const sf::Vector2f _delta = particles[_index].position - particles[_other].position;
-					const float _distanceSquared = _delta.x * _delta.x + _delta.y * _delta.y;
-					if (_distanceSquared < _minDistanceSquared && _distanceSquared > 1e-6f)
+				/* La cellule de la particule et ses 8 voisines */
+				for (int _y = max(_cellY - 1, 0); _y <= min(_cellY + 1, grid.GetRowCount() - 1); ++_y)
+				{
+					for (int _x = max(_cellX - 1, 0); _x <= min(_cellX + 1, grid.GetColumnCount() - 1); ++_x)
 					{
-						/* Chacune recule de la moitié du chevauchement */
-						const float _distance = sqrt(_distanceSquared);
-						const float _overlap = _minDistance - _distance;
-						const sf::Vector2f _push = _delta / _distance * (0.5f * _overlap);
-						particles[_index].position += _push;
-						particles[_other].position -= _push; // On écrit dans _index ET dans l'autre particule
-						stats.Record(_overlap);
+						const int _neighbor = grid.CellAt(_x, _y);
+						for (int _slot = grid.CellBegin(_neighbor); _slot < grid.CellEnd(_neighbor); ++_slot)
+						{
+							const int _other = grid.ItemAt(_slot);
+							const sf::Vector2f _delta = _position - particles[_other].position;
+							const float _distanceSquared = _delta.x * _delta.x + _delta.y * _delta.y;
+							if (_distanceSquared < _minDistanceSquared && _distanceSquared > 1e-6f) // Exclut aussi la particule elle-même
+							{
+								const float _distance = sqrt(_distanceSquared);
+								const float _overlap = _minDistance - _distance;
+								_sum += _delta / _distance * (0.5f * _overlap);
+								if (_other > _index)
+								{
+									_local.Record(_overlap);
+								}
+							}
+						}
 					}
 				}
+				scratch[_index] = KeepInWorld(_position + _sum);
 			}
-		}
-	}
+		});
 
-	for (Particle& _particle : particles)
+	/* Fusion des statistiques (entiers et maximum : l'ordre n'a aucune importance) */
+	for (ContactStats& _local : threadStats)
 	{
-		KeepInWorld(_particle);
+		stats.Merge(_local);
+		_local.Reset();
 	}
 }
 
@@ -185,54 +229,60 @@ void ParticleSimulation::ApplyCohesion()
 	/*
 	* La glu : deux grains de glu proches (mais pas en contact) s'attirent un peu.
 	* La portée dépasse une cellule : on regarde 2 cellules de chaque côté (5 x 5 cellules).
+	* Même principe que les collisions : on lit scratch (positions après collisions), on écrit particles[i].position.
 	*/
 	const float _minDistance = settings.radius * 2.0f;
+	const float _minDistanceSquared = _minDistance * _minDistance;
 	const float _reach = _minDistance * settings.gooReach;
 	const float _reachSquared = _reach * _reach;
 	const int _cellReach = static_cast<int>(ceil(_reach / grid.GetCellSize()));
+	const int _count = static_cast<int>(particles.size());
 
-	for (int _index = 0; _index < static_cast<int>(particles.size()); ++_index)
-	{
-		if (particles[_index].material != Material::Goo)
+	ParallelFor(_count, 256, [&](const int _begin, const int _end, const int)
 		{
-			continue;
-		}
-		const int _cellX = grid.CellX(grid.CellOf(_index));
-		const int _cellY = grid.CellY(grid.CellOf(_index));
-
-		for (int _y = max(_cellY - _cellReach, 0); _y <= min(_cellY + _cellReach, grid.GetRowCount() - 1); ++_y)
-		{
-			for (int _x = max(_cellX - _cellReach, 0); _x <= min(_cellX + _cellReach, grid.GetColumnCount() - 1); ++_x)
+			for (int _index = _begin; _index < _end; ++_index)
 			{
-				const int _cell = grid.CellAt(_x, _y);
-				for (int _slot = grid.CellBegin(_cell); _slot < grid.CellEnd(_cell); ++_slot)
+				sf::Vector2f _position = scratch[_index];
+				if (particles[_index].material == Material::Goo)
 				{
-					const int _other = grid.ItemAt(_slot);
-					if (_other <= _index || particles[_other].material != Material::Goo)
-					{
-						continue;
-					}
+					const int _cell = grid.CellOf(_index);
+					const int _cellX = grid.CellX(_cell);
+					const int _cellY = grid.CellY(_cell);
+					sf::Vector2f _sum(0.0f, 0.0f);
 
-					const sf::Vector2f _delta = particles[_other].position - particles[_index].position;
-					const float _distanceSquared = _delta.x * _delta.x + _delta.y * _delta.y;
-					if (_distanceSquared < _reachSquared && _distanceSquared > _minDistance * _minDistance)
+					for (int _y = max(_cellY - _cellReach, 0); _y <= min(_cellY + _cellReach, grid.GetRowCount() - 1); ++_y)
 					{
-						const float _distance = sqrt(_distanceSquared);
-						const sf::Vector2f _pull = _delta / _distance * (settings.gooStrength * (_distance - _minDistance));
-						particles[_index].position += _pull;
-						particles[_other].position -= _pull;
+						for (int _x = max(_cellX - _cellReach, 0); _x <= min(_cellX + _cellReach, grid.GetColumnCount() - 1); ++_x)
+						{
+							const int _neighbor = grid.CellAt(_x, _y);
+							for (int _slot = grid.CellBegin(_neighbor); _slot < grid.CellEnd(_neighbor); ++_slot)
+							{
+								const int _other = grid.ItemAt(_slot);
+								if (particles[_other].material != Material::Goo)
+								{
+									continue;
+								}
+								const sf::Vector2f _delta = scratch[_other] - _position;
+								const float _distanceSquared = _delta.x * _delta.x + _delta.y * _delta.y;
+								if (_distanceSquared < _reachSquared && _distanceSquared > _minDistanceSquared)
+								{
+									const float _distance = sqrt(_distanceSquared);
+									_sum += _delta / _distance * (settings.gooStrength * (_distance - _minDistance));
+								}
+							}
+						}
 					}
+					_position += _sum;
 				}
+				particles[_index].position = _position;
 			}
-		}
-	}
+		});
 }
 
-void ParticleSimulation::KeepInWorld(Particle& _particle) const
+sf::Vector2f ParticleSimulation::KeepInWorld(const sf::Vector2f& _position) const
 {
 	const float _radius = settings.radius;
-	_particle.position.x = clamp(_particle.position.x, _radius, settings.worldWidth - _radius);
-	_particle.position.y = clamp(_particle.position.y, _radius, settings.worldHeight - _radius);
+	return { clamp(_position.x, _radius, settings.worldWidth - _radius), clamp(_position.y, _radius, settings.worldHeight - _radius) };
 }
 
 uint64_t ParticleSimulation::GetChecksum() const
